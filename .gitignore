@@ -1,0 +1,11 @@
+# TermuxAI
+config.json
+chat_history.json
+sessions/
+api_keys.json
+__pycache__/
+*.pyc
+.DS_Store
+*.swp
+*.swo
+*~
