@@ -453,6 +453,49 @@ Si el usuario pide ayuda con Termux, da instrucciones especificas para ese entor
         
         return response_content
     
+    def _handle_error(self, status, data, provider):
+        """Maneja errores de API con mensajes utiles segun el codigo"""
+        error = data.get("error", {})
+        if isinstance(error, dict):
+            msg = error.get("message", str(data))
+            code = error.get("code", status)
+        else:
+            msg = str(error)
+            code = status
+        
+        # Error 403 - Bloqueo geografico (Cuba)
+        if status == 403 or code == 403:
+            print(f"{C.RED}Error 403: Acceso bloqueado desde tu ubicacion.{C.R}")
+            print(f"{C.YLW}{C.B}Solucion:{C.R}")
+            print(f"  1. Usa OpenRouter (funciona desde Cuba):")
+            print(f"     {C.GRN}/provider openrouter{C.R}")
+            print(f"  2. Configura un proxy:")
+            print(f"     {C.GRN}/setbaseurl {provider} https://tu-proxy.workers.dev/v1{C.R}")
+            print(f"  3. Activa VPN en tu dispositivo")
+            print(f"{C.D}Los modelos de {PROVIDERS[provider]['name']} estan disponibles via OpenRouter{C.R}")
+            return None
+        
+        # Error 401 - API key invalida
+        if status == 401 or code == 401:
+            print(f"{C.RED}Error 401: API key invalida para {PROVIDERS[provider]['name']}.{C.R}")
+            print(f"{C.YLW}Usa /setkey {provider} <nueva-key> para actualizarla{C.R}")
+            return None
+        
+        # Error 429 - Rate limit
+        if status == 429 or code == 429:
+            print(f"{C.RED}Error 429: Demasiadas peticiones. Espera un momento.{C.R}")
+            return None
+        
+        # Error 502/503 - Servicio no disponible
+        if status in (502, 503) or code in (502, 503):
+            print(f"{C.RED}Error {status}: Proveedor temporalmente no disponible.{C.R}")
+            print(f"{C.YLW}Intenta con otro modelo o proveedor.{C.R}")
+            return None
+        
+        # Error generico
+        print(f"{C.RED}Error ({code}): {msg}{C.R}")
+        return None
+    
     def _normal_chat(self, url, headers, payload):
         """Chat sin streaming"""
         payload_copy = dict(payload)
@@ -470,17 +513,10 @@ Si el usuario pide ayuda con Termux, da instrucciones especificas para ese entor
             self._print_response(content, usage)
             return content
         else:
-            error = data.get("error", {})
-            if isinstance(error, dict):
-                msg = error.get("message", str(data))
-                code = error.get("code", status)
-            else:
-                msg = str(error)
-                code = status
-            print(f"{C.RED}Error ({code}): {msg}{C.R}")
+            result = self._handle_error(status, data, self.provider)
             if self.messages:
                 self.messages.pop()
-            return None
+            return result
     
     def _stream_chat(self, url, headers, payload):
         """Chat con streaming SSE"""
@@ -494,13 +530,23 @@ Si el usuario pide ayuda con Termux, da instrucciones especificas para ese entor
         
         content = stream_request(url, headers, payload_copy, on_chunk=on_chunk, timeout=120)
         
-        print()  # Nueva linea
-        
         if content is None:
-            # El streaming fallo, intentar sin streaming
+            # El streaming fallo - verificar si es error 403
+            print()
+            test_payload = dict(payload)
+            test_payload["stream"] = False
+            test_payload["max_tokens"] = 5
+            data, status = api_request(url, headers=headers, data=test_payload, timeout=30)
+            if status != 200:
+                self._handle_error(status, data, self.provider)
+                if self.messages:
+                    self.messages.pop()
+                return None
+            # Si no es 403, intentar modo normal
             print(f"{C.YLW}Fallback a modo normal...{C.R}")
             return self._normal_chat(url, headers, payload)
         
+        print()  # Nueva linea
         return content
     
     def _print_response(self, content, usage=None):
@@ -616,6 +662,8 @@ Si el usuario pide ayuda con Termux, da instrucciones especificas para ese entor
   {C.GRN}/status{C.R}                   Estado actual
   {C.GRN}/export{C.R} [archivo]         Exportar chat a Markdown
   {C.GRN}/copy{C.R}                     Copiar ultima respuesta
+  {C.GRN}/cubafix{C.R}                  Solucionar acceso desde Cuba
+  {C.GRN}/lowram{C.R}                   Activar modo bajo RAM
   {C.GRN}/help{C.R}                     Esta ayuda
   {C.GRN}/quit{C.R}                     Salir
 
@@ -659,6 +707,67 @@ Si el usuario pide ayuda con Termux, da instrucciones especificas para ese entor
         self.config.setdefault("custom_base_urls", {})[provider] = url
         self.save_config()
         print(f"{C.GRN}URL de {PROVIDERS[provider]['name']} → {url}{C.R}")
+    
+    def _cuba_fix(self):
+        """Soluciona problemas de acceso desde Cuba"""
+        print(f"\n{C.CYN}{C.B}═══ Cuba Fix - Soluciones de acceso ═══{C.R}\n")
+        
+        print(f"{C.YLW}Desde Cuba, algunos proveedores estan bloqueados (403).{C.R}")
+        print(f"Estas son las soluciones disponibles:\n")
+        
+        print(f"  {C.GRN}1. Usar OpenRouter (RECOMENDADO){C.R}")
+        print(f"     OpenRouter funciona desde Cuba y tiene 356+ modelos")
+        print(f"     Incluye modelos de NVIDIA, Meta, Google, etc.")
+        print(f"     {C.D}Comando: /provider openrouter{C.R}\n")
+        
+        print(f"  {C.GRN}2. Usar Mistral AI{C.R}")
+        print(f"     Mistral funciona desde Cuba con 68 modelos")
+        print(f"     Excelente para codigo con Codestral/Devstral")
+        print(f"     {C.D}Comando: /provider mistral{C.R}\n")
+        
+        print(f"  {C.GRN}3. Configurar proxy para NVIDIA/Grok{C.R}")
+        print(f"     Necesitas un Cloudflare Worker o VPS como proxy")
+        print(f"     {C.D}Comando: /setbaseurl nvidia https://proxy...{C.R}\n")
+        
+        # Preguntar si quiere cambiar a OpenRouter
+        print(f"{C.YLW}¿Cambiar a OpenRouter ahora? (s/n): {C.R}", end="")
+        try:
+            choice = input().strip().lower()
+            if choice in ("s", "si", "sí", "y", "yes"):
+                self.set_provider("openrouter")
+        except (EOFError, KeyboardInterrupt):
+            print()
+    
+    def _lowram_mode(self):
+        """Activa modo de bajo consumo de RAM"""
+        print(f"\n{C.CYN}{C.B}═══ Modo Low-RAM ═══{C.R}\n")
+        
+        # Limitar modelos cacheados
+        for pid in PROVIDERS:
+            models = PROVIDERS[pid].get("models", [])
+            rec = RECOMMENDED_MODELS.get(pid, [])
+            if len(models) > 20:
+                # Solo guardar recomendados + algunos mas
+                keep = list(set(rec + models[:10]))
+                PROVIDERS[pid]["models"] = keep
+                self.config.setdefault("cached_models", {})[pid] = keep
+        
+        # Limitar historial a 20 mensajes
+        if len(self.messages) > 20:
+            self.messages = self.messages[-20:]
+            print(f"  Historial recortado a 20 mensajes")
+        
+        # Max tokens menor
+        self.max_tokens = 2048
+        self.config["max_tokens"] = 2048
+        
+        # Guardar
+        self.save_config()
+        
+        print(f"  {C.GRN}✓{C.R} Modelos cacheados limitados")
+        print(f"  {C.GRN}✓{C.R} Max tokens: 2048")
+        print(f"  {C.GRN}✓{C.R} Historial limitado a 20 mensajes")
+        print(f"\n{C.GRN}Modo Low-RAM activado!{C.R}")
     
     def process_command(self, cmd_line):
         parts = cmd_line.strip().split(None, 1)
@@ -827,6 +936,12 @@ Si el usuario pide ayuda con Termux, da instrucciones especificas para ese entor
                     print(f"{C.YLW}termux-clipboard-set no disponible{C.R}")
             else:
                 print(f"{C.YLW}No hay respuesta para copiar{C.R}")
+        
+        elif cmd == "/cubafix":
+            self._cuba_fix()
+        
+        elif cmd == "/lowram":
+            self._lowram_mode()
         
         else:
             print(f"{C.RED}Comando no reconocido: {cmd}. Usa /help{C.R}")
